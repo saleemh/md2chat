@@ -50,6 +50,9 @@ def _create_openai_llm(model: str) -> OpenAI:
             temperature=0.1,  # Low temperature for more consistent, factual responses
             max_tokens=2048,
             request_timeout=60.0,
+            # Newer pydantic model requires explicit defaults for these fields in some versions
+            default_headers={},
+            logprobs=False,
         )
         print(f"✅ OpenAI LLM created: {model}")
         return llm

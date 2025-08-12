@@ -9,7 +9,7 @@ from backend.indexing import get_folder_index_stats, clear_folder_cache
 def create_folder_selector() -> gr.Interface:
     """Create folder selection interface."""
     
-    def browse_folders(current_path: str = None) -> Tuple[gr.Dropdown, str]:
+    def browse_folders(current_path: str = None) -> Tuple[dict, str]:
         """Browse folders and return dropdown options."""
         if not current_path:
             current_path = str(Path.home())
@@ -35,15 +35,15 @@ def create_folder_selector() -> gr.Interface:
             
             directories.sort()
             
-            return gr.Dropdown(choices=directories, value=str(current_path)), str(current_path)
+            return gr.update(choices=directories, value=str(current_path)), str(current_path)
             
         except Exception as e:
-            return gr.Dropdown(choices=[str(Path.home())], value=str(Path.home())), str(Path.home())
+            return gr.update(choices=[str(Path.home())], value=str(Path.home())), str(Path.home())
     
-    def validate_and_get_stats(folder_path: str) -> Tuple[str, str, bool]:
+    def validate_and_get_stats(folder_path: str) -> Tuple[str, bool]:
         """Validate folder and return stats."""
         if not folder_path:
-            return "❌ No folder selected", "", False
+            return "❌ No folder selected", False
         
         is_valid, message = validate_folder_path(folder_path)
         
@@ -54,9 +54,9 @@ def create_folder_selector() -> gr.Interface:
 📄 **Files:** {stats.get('file_count', 0)} markdown files
 💾 **Size:** {stats.get('total_size_formatted', '0 B')}
 🔍 **Sample files:** {', '.join(stats.get('sample_files', [])[:3])}"""
-            return stats_text, "", True
+            return stats_text, True
         else:
-            return f"❌ **Invalid folder:** {message}", "", False
+            return f"❌ **Invalid folder:** {message}", False
     
     # Components for folder selection
     with gr.Row():
@@ -83,7 +83,7 @@ def create_folder_selector() -> gr.Interface:
         inputs=[folder_input],
         outputs=[folder_dropdown, folder_input]
     ).then(
-        fn=lambda: gr.Dropdown(visible=True),
+        fn=lambda: gr.update(visible=True),
         outputs=[folder_dropdown]
     )
     
@@ -96,7 +96,7 @@ def create_folder_selector() -> gr.Interface:
     folder_input.change(
         fn=validate_and_get_stats,
         inputs=[folder_input],
-        outputs=[folder_stats, gr.State(), folder_status]
+        outputs=[folder_stats, folder_status]
     )
     
     return {
@@ -117,7 +117,15 @@ def create_index_panel() -> Dict[str, gr.Component]:
         
         try:
             stats = get_folder_index_stats(folder_path)
-            if stats.get('node_count', 0) > 0:
+            # If any size > 0 or node_count present, show Ready
+            has_any_cache = any([
+                stats.get('chroma_size', 0) > 0,
+                stats.get('bm25_size', 0) > 0,
+                stats.get('docstore_size', 0) > 0,
+                stats.get('metadata_size', 0) > 0,
+                stats.get('node_count', 0) > 0,
+            ])
+            if has_any_cache:
                 created_at = stats.get('created_at')
                 if created_at:
                     import time
@@ -136,10 +144,10 @@ def create_index_panel() -> Dict[str, gr.Component]:
         except Exception as e:
             return f"❌ **Index Status: Error**\n{str(e)}"
     
-    def build_index_for_folder(folder_path: str, force_rebuild: bool = False) -> Tuple[str, Dict]:
+    def build_index_for_folder(folder_path: str, force_rebuild: bool = False) -> Tuple[str, Any]:
         """Build or rebuild index for folder."""
         if not folder_path:
-            return "❌ No folder selected", {}
+            return "❌ No folder selected", None
         
         try:
             from backend.qa_engine import create_qa_engine_for_folder
@@ -155,10 +163,10 @@ def create_index_panel() -> Dict[str, gr.Component]:
 ⏱️ **Build time:** {build_info.get('build_time', 0):.2f}s
 🚀 **Ready for queries!**"""
             
-            return success_msg, {'qa_engine': qa_engine, 'build_info': build_info}
+            return success_msg, qa_engine
             
         except Exception as e:
-            return f"❌ **Index build failed:** {str(e)}", {}
+            return f"❌ **Index build failed:** {str(e)}", None
     
     def clear_folder_index(folder_path: str) -> str:
         """Clear index cache for folder."""
@@ -274,7 +282,8 @@ def create_chat_interface() -> Dict[str, gr.Component]:
         label="RAG Assistant",
         height=400,
         show_copy_button=True,
-        bubble_full_width=False
+        bubble_full_width=False,
+        type="tuples"
     )
     
     # Input and controls

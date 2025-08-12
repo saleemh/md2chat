@@ -164,39 +164,35 @@ class IndexManager:
     
     @timing_decorator
     def _build_vector_index(self, nodes: List[TextNode], docstore: SimpleDocumentStore) -> VectorStoreIndex:
-        """Build vector index using Chroma."""
-        print("🔢 Building vector index with Chroma")
-        
-        # Initialize Chroma client
-        if self.chroma_dir.exists():
-            # Remove existing collection if rebuilding
-            import shutil
-            shutil.rmtree(self.chroma_dir)
-        
-        self._chroma_client = chromadb.PersistentClient(path=str(self.chroma_dir))
-        
-        # Create collection
-        collection = self._chroma_client.create_collection(
-            name=self._collection_name,
-            metadata={"hnsw:space": "cosine"}
-        )
-        
-        # Create vector store
-        vector_store = ChromaVectorStore(chroma_collection=collection)
-        
-        # Create storage context
-        storage_context = StorageContext.from_defaults(
-            vector_store=vector_store,
-            docstore=docstore
-        )
-        
-        # Build index
-        vector_index = VectorStoreIndex(
-            nodes=nodes,
-            storage_context=storage_context,
-            embed_model=get_embedder(),
-            show_progress=True
-        )
+        """Build vector index with persistent Chroma if available, else in-memory fallback."""
+        print("🔢 Building vector index")
+        try:
+            if self.chroma_dir.exists():
+                import shutil
+                shutil.rmtree(self.chroma_dir)
+            self._chroma_client = chromadb.PersistentClient(path=str(self.chroma_dir))
+            collection = self._chroma_client.get_or_create_collection(
+                name=self._collection_name,
+                metadata={"hnsw:space": "cosine"}
+            )
+            vector_store = ChromaVectorStore(chroma_collection=collection)
+            storage_context = StorageContext.from_defaults(
+                vector_store=vector_store,
+                docstore=docstore
+            )
+            vector_index = VectorStoreIndex(
+                nodes=nodes,
+                storage_context=storage_context,
+                embed_model=get_embedder(),
+                show_progress=True
+            )
+        except Exception as e:
+            print(f"⚠️  Chroma failed ({e}). Using in-memory index without persistence.")
+            vector_index = VectorStoreIndex(
+                nodes=nodes,
+                embed_model=get_embedder(),
+                show_progress=True
+            )
         
         print(f"✅ Vector index built with {len(nodes)} nodes")
         

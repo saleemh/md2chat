@@ -1,14 +1,65 @@
 from llama_index.embeddings.huggingface import HuggingFaceEmbedding
-from llama_index.core.embeddings import BaseEmbedding
+from llama_index.core.base.embeddings.base import BaseEmbedding
+from llama_index.core.bridge.pydantic import PrivateAttr
+from typing import Any
 from backend.config import config
 from backend.utils import timing_decorator
 from typing import List, Optional
-import torch
 
-_embedding_model: Optional[HuggingFaceEmbedding] = None
+_embedding_model = None  # type: ignore[var-annotated]
+
+class SimpleSTEmbedding(BaseEmbedding):
+    """Embedding backend using sentence-transformers, compatible with LlamaIndex BaseEmbedding."""
+    _model: Any = PrivateAttr(default=None)
+
+    def __init__(
+        self,
+        model_name: str,
+        device: str,
+        cache_folder: str,
+        embed_batch_size: int = 32,
+        normalize: bool = True,
+    ):
+        from sentence_transformers import SentenceTransformer
+
+        # Initialize pydantic BaseEmbedding first (sets up private attrs)
+        super().__init__(
+            embed_batch_size=embed_batch_size,
+            model_name=model_name,
+            normalize=normalize,
+        )
+        # Now assign the private model
+        self._model = SentenceTransformer(
+            model_name,
+            device=device,
+            cache_folder=cache_folder,
+            trust_remote_code=True,
+        )
+
+    def _encode(self, texts: List[str]) -> List[List[float]]:
+        embs = self._model.encode(
+            texts,
+            normalize_embeddings=True,
+            batch_size=self.embed_batch_size,
+        )
+        return embs.tolist() if hasattr(embs, "tolist") else [list(e) for e in embs]
+
+    def _get_text_embedding(self, text: str) -> List[float]:
+        return self._encode([text])[0]
+
+    def _get_text_embeddings(self, texts: List[str]) -> List[List[float]]:
+        return self._encode(texts)
+
+    def _get_query_embedding(self, query: str) -> List[float]:
+        # Some models support a specific prompt for queries; plain encode works well enough here
+        return self._encode([query])[0]
+
+    async def _aget_query_embedding(self, query: str) -> List[float]:
+        # Simple synchronous fallback for async path
+        return self._get_query_embedding(query)
 
 @timing_decorator
-def get_embedder(model_name: Optional[str] = None, device: Optional[str] = None) -> HuggingFaceEmbedding:
+def get_embedder(model_name: Optional[str] = None, device: Optional[str] = None):
     """
     Get or create the embedding model instance.
     
@@ -27,30 +78,25 @@ def get_embedder(model_name: Optional[str] = None, device: Optional[str] = None)
         
         print(f"🔧 Loading embedding model: {model_name} on {device}")
         
+        cache_dir = str(config.cache_home / "embeddings")
         try:
             _embedding_model = HuggingFaceEmbedding(
                 model_name=model_name,
                 device=device,
                 trust_remote_code=True,
-                cache_folder=str(config.cache_home / "embeddings")
+                cache_folder=cache_dir,
             )
-            
-            print(f"✅ Embedding model loaded successfully")
-            
-            # Test the model with a simple embedding
+            print("✅ Embedding model loaded successfully")
             test_embedding = _embedding_model.get_text_embedding("test")
             print(f"🧪 Embedding dimension: {len(test_embedding)}")
-            
         except Exception as e:
             print(f"❌ Failed to load embedding model: {e}")
-            print(f"🔄 Falling back to CPU device")
-            
-            # Fallback to CPU if device-specific loading fails
-            _embedding_model = HuggingFaceEmbedding(
+            print("🔄 Falling back to sentence-transformers wrapper")
+            # Lightweight wrapper avoids pydantic validation issues in some versions
+            _embedding_model = SimpleSTEmbedding(
                 model_name=model_name,
-                device="cpu",
-                trust_remote_code=True,
-                cache_folder=str(config.cache_home / "embeddings")
+                device=device,
+                cache_folder=cache_dir,
             )
     
     return _embedding_model

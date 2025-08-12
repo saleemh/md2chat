@@ -1,15 +1,22 @@
-from llama_index.postprocessor.sentence_transformers_rerank import SentenceTransformerRerank
-from llama_index.core.postprocessor import BaseNodePostprocessor
+try:
+    # Newer versions
+    from llama_index.core.postprocessor import BaseNodePostprocessor
+except Exception:  # pragma: no cover
+    # Some versions may expose a similar base via a different path; fall back to a minimal stub
+    class BaseNodePostprocessor:  # type: ignore
+        def postprocess_nodes(self, nodes, query_bundle=None):
+            return nodes
 from llama_index.core.schema import NodeWithScore, QueryBundle
 from backend.config import config
 from backend.utils import timing_decorator
 from typing import List, Optional
-import torch
+import importlib
 
-_reranker: Optional[SentenceTransformerRerank] = None
+# We import the SentenceTransformerRerank lazily to avoid hard dependency issues.
+_reranker = None  # type: ignore[var-annotated]
 
 @timing_decorator
-def get_reranker(model_name: Optional[str] = None, device: Optional[str] = None, top_n: Optional[int] = None) -> SentenceTransformerRerank:
+def get_reranker(model_name: Optional[str] = None, device: Optional[str] = None, top_n: Optional[int] = None):
     """
     Get or create the reranker model instance.
     
@@ -30,27 +37,20 @@ def get_reranker(model_name: Optional[str] = None, device: Optional[str] = None,
         
         print(f"🔧 Loading reranker model: {model_name} on {device}")
         
+        # Try modern import location; if unavailable, fall back to a no-op reranker
         try:
+            module = importlib.import_module("llama_index.postprocessor.sentence_transformers_rerank")
+            SentenceTransformerRerank = getattr(module, "SentenceTransformerRerank")
             _reranker = SentenceTransformerRerank(
                 model=model_name,
                 device=device,
                 top_n=top_n,
                 cache_folder=str(config.cache_home / "reranker")
             )
-            
-            print(f"✅ Reranker model loaded successfully")
-            
+            print("✅ Reranker model loaded successfully")
         except Exception as e:
-            print(f"❌ Failed to load reranker model: {e}")
-            print(f"🔄 Falling back to CPU device")
-            
-            # Fallback to CPU if device-specific loading fails
-            _reranker = SentenceTransformerRerank(
-                model=model_name,
-                device="cpu",
-                top_n=top_n,
-                cache_folder=str(config.cache_home / "reranker")
-            )
+            print(f"⚠️  Reranker package not available or failed to load ({e}). Using simple score-preserving fallback.")
+            _reranker = _FallbackReranker(top_n)
     
     return _reranker
 
@@ -70,16 +70,7 @@ def rerank_nodes(nodes: List[NodeWithScore], query: str, top_k: Optional[int] = 
     if not nodes:
         return []
     
-    reranker = get_reranker()
-    
-    # If top_k is specified and different from reranker's top_n, create new reranker
-    if top_k is not None and top_k != reranker.top_n:
-        reranker = SentenceTransformerRerank(
-            model=config.reranker_model,
-            device=config.device,
-            top_n=top_k,
-            cache_folder=str(config.cache_home / "reranker")
-        )
+    reranker = get_reranker(top_n=top_k or config.final_top_k)
     
     print(f"🔄 Reranking {len(nodes)} nodes, returning top {reranker.top_n}")
     
@@ -138,12 +129,17 @@ class CustomReranker(BaseNodePostprocessor):
     
     def _get_reranker(self):
         if self._reranker is None:
-            self._reranker = SentenceTransformerRerank(
-                model=self.model_name,
-                device=self.device,
-                top_n=self.top_n,
-                cache_folder=str(config.cache_home / "reranker")
-            )
+            try:
+                module = importlib.import_module("llama_index.postprocessor.sentence_transformers_rerank")
+                SentenceTransformerRerank = getattr(module, "SentenceTransformerRerank")
+                self._reranker = SentenceTransformerRerank(
+                    model=self.model_name,
+                    device=self.device,
+                    top_n=self.top_n,
+                    cache_folder=str(config.cache_home / "reranker")
+                )
+            except Exception:
+                self._reranker = _FallbackReranker(self.top_n)
         return self._reranker
     
     def _postprocess_nodes(
@@ -176,3 +172,12 @@ class CustomReranker(BaseNodePostprocessor):
             return filtered_nodes
         
         return reranked_nodes
+
+
+class _FallbackReranker(BaseNodePostprocessor):
+    """No-op reranker that preserves order and truncates to top_n."""
+    def __init__(self, top_n: int):
+        self.top_n = top_n
+    
+    def postprocess_nodes(self, nodes: List[NodeWithScore], query_bundle: Optional[QueryBundle] = None) -> List[NodeWithScore]:
+        return nodes[: self.top_n]

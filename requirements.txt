@@ -1,15 +1,30 @@
-llama-index==0.10.68
-llama-index-embeddings-huggingface==0.2.2
-llama-index-retrievers-bm25==0.1.3
-llama-index-postprocessor-sentence-transformers-rerank==0.1.7
-chromadb==0.4.22
-sentence-transformers==2.6.1
-gradio==4.28.3
-python-dotenv==1.0.1
+# Core dependencies
 torch>=2.0.0
-openai>=1.12.0
-anthropic>=0.18.1
-requests>=2.31.0
-tiktoken>=0.6.0
 numpy>=1.24.0
 pandas>=2.0.0
+requests>=2.31.0
+python-dotenv>=1.0.0
+tiktoken>=0.6.0
+
+# LLM providers
+openai>=1.12.0
+anthropic>=0.18.1
+
+# ML libraries
+sentence-transformers>=2.6.0
+chromadb>=0.4.0
+rank-bm25>=0.2.2
+
+# Web UI
+gradio>=4.20.0
+
+# LlamaIndex core and extensions
+llama-index>=0.10.0
+llama-index-llms-openai>=0.1.31
+llama-index-llms-anthropic>=0.1.17
+llama-index-llms-ollama>=0.2.2
+llama-index-vector-stores-chroma>=0.1.10
+llama-index-embeddings-huggingface>=0.2.3
+llama-index-retrievers-bm25>=0.6.2
+llama-index-readers-file>=0.1.33
+# Reranker plugin is optional; if unavailable, we fall back to a no-op reranker
